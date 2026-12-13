@@ -10,19 +10,13 @@ A small, open source screenshot app for the macOS menu bar. Press **⌘⇧2**, s
 
 ## Install
 
-There is no prebuilt download yet, so you build it yourself. You need macOS 14 or later and Apple's Command Line Tools (`xcode-select --install`); Xcode is not required.
+1. Download the latest zip from [Releases](https://github.com/heyitsyigit/quickshot-mac/releases/latest) and unzip it. It runs on Apple Silicon and Intel Macs with macOS 14 or later.
+2. Move **Quickshot.app** to your Applications folder and open it.
+3. macOS blocks it the first time, because the app is not notarized by Apple. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
 
-```sh
-git clone https://github.com/heyitsyigit/quickshot-mac.git
-cd quickshot-mac
-./build.sh
-cp -R build/Quickshot.app /Applications/
-open /Applications/Quickshot.app
-```
+Prefer not to bypass that warning? [Build it yourself](#build-from-source).
 
 The first capture asks for the **Screen Recording** permission. Allow it, then quit and reopen Quickshot.
-
-> Without an Apple Development certificate, the build is signed ad hoc and macOS may ask for the permission again after each rebuild.
 
 ## Shortcuts
 
@@ -38,9 +32,23 @@ The first capture asks for the **Screen Recording** permission. Allow it, then q
 
 <img src="docs/settings.png" width="480" alt="Quickshot settings window">
 
+## Build from source
+
+You need Apple's Command Line Tools (`xcode-select --install`); Xcode is not required.
+
+```sh
+git clone https://github.com/heyitsyigit/quickshot-mac.git
+cd quickshot-mac
+./build.sh
+cp -R build/Quickshot.app /Applications/
+open /Applications/Quickshot.app
+```
+
+> Without an Apple Development certificate, the build is signed ad hoc and macOS may ask for the permission again after each rebuild.
+
 ## Development
 
-`./build.sh` compiles everything in `Sources/` with `swiftc` and creates `build/Quickshot.app`. The icon is drawn by `tools/make-icon.swift`.
+`./build.sh` compiles everything in `Sources/` with `swiftc` and creates `build/Quickshot.app`. `./release.sh` packages a universal build as a zip. The icon is drawn by `tools/make-icon.swift`.
 
 Selection uses macOS's built-in `screencapture` tool. Opening animation values are at the top of `Sources/PreviewWindow.swift`.
 
