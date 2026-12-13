@@ -4,6 +4,8 @@ import QuartzCore
 /// Shows the screenshot in a large, Preview-like window. A single window is reused.
 @MainActor
 final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+    private static let penItem = NSToolbarItem.Identifier("pen")
+    private static let colorItem = NSToolbarItem.Identifier("color")
     private static let copyItem = NSToolbarItem.Identifier("copy")
     private static let revealItem = NSToolbarItem.Identifier("reveal")
     private static let minContentSize = NSSize(width: 480, height: 320)
@@ -17,7 +19,13 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     private let scrollView = NSScrollView()
     private let imageView = NSImageView()
-    private var png = Data()
+    private let canvas = PenCanvas(frame: .zero)
+    private let penButton = NSButton()
+    private let colorWell = NSColorWell(style: .minimal)
+    private var original = Data()
+    private var png = Data() // the original plus committed pen strokes
+    private var autoCopy = false
+    private var commitTimer: Timer?
     private var fileURL: URL?
     private var displayLink: CADisplayLink?
     private var appearStart: CFTimeInterval = 0
@@ -37,6 +45,22 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
         window.delegate = self
 
         imageView.imageScaling = .scaleAxesIndependently
+        imageView.addSubview(canvas)
+        canvas.onChange = { [weak self] in self?.scheduleCommit() }
+        NotificationCenter.default.addObserver(self, selector: #selector(commitEdits),
+                                               name: NSApplication.willTerminateNotification, object: nil)
+
+        penButton.image = NSImage(systemSymbolName: "pencil.tip", accessibilityDescription: "Pen")
+        penButton.bezelStyle = .toolbar
+        penButton.setButtonType(.pushOnPushOff)
+        penButton.target = self
+        penButton.action = #selector(togglePen(_:))
+        colorWell.color = canvas.color
+        colorWell.target = self
+        colorWell.action = #selector(pickColor(_:))
+        colorWell.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        colorWell.heightAnchor.constraint(equalToConstant: 20).isActive = true
+
         scrollView.contentView = CenteringClipView()
         scrollView.documentView = imageView
         scrollView.hasVerticalScroller = true
@@ -59,6 +83,12 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     func show(image: NSImage, png: Data, fileURL: URL?, copied: Bool, on screen: NSScreen, growingFrom origin: NSRect? = nil) {
         guard let window else { return }
+        commitTimer?.invalidate()
+        commitTimer = nil
+        canvas.reset()
+        setPen(true)
+        original = png
+        autoCopy = copied
         self.png = png
         self.fileURL = fileURL
         window.title = fileURL?.lastPathComponent ?? "Screenshot"
@@ -138,11 +168,13 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
     // MARK: Commands (menu and toolbar)
 
     @objc func copy(_ sender: Any?) {
+        commitEdits()
         window?.subtitle = Clipboard.copy(png: png) ? "Copied to clipboard" : "Copy failed"
     }
 
     @objc func revealInFinder(_ sender: Any?) {
         guard let fileURL else { return }
+        commitEdits()
         NSWorkspace.shared.activateFileViewerSelecting([fileURL])
     }
 
@@ -156,16 +188,71 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
                                        (area.height - Self.padding * 2) / image.size.height)
     }
 
+    // MARK: Pen
+
+    @objc func togglePen(_ sender: Any?) { setPen(!canvas.isDrawing) }
+    @objc func undoStroke(_ sender: Any?) { canvas.undo() }
+    @objc func redoStroke(_ sender: Any?) { canvas.redo() }
+
+    @objc private func pickColor(_ sender: NSColorWell) {
+        canvas.color = sender.color
+        setPen(true)
+    }
+
+    private func setPen(_ on: Bool) {
+        canvas.isDrawing = on
+        penButton.state = on ? .on : .off
+    }
+
+    /// Encoding a large image takes a moment, so wait for a pause between strokes.
+    private func scheduleCommit() {
+        commitTimer?.invalidate()
+        commitTimer = Timer.scheduledTimer(timeInterval: 0.5, target: self, selector: #selector(commitAfterPause),
+                                           userInfo: nil, repeats: false)
+    }
+
+    @objc private func commitAfterPause() {
+        if canvas.isMidStroke { scheduleCommit() } else { commitEdits() }
+    }
+
+    /// Brings the clipboard and the saved file up to date with the pen strokes, if any are pending.
+    @objc func commitEdits() {
+        guard commitTimer != nil else { return }
+        commitTimer?.invalidate()
+        commitTimer = nil
+
+        guard let edited = canvas.canUndo ? canvas.flattened(onto: original) : original else {
+            window?.subtitle = "Could not apply the edits"
+            return
+        }
+        png = edited
+        var status = "Edited"
+        if autoCopy { status = Clipboard.copy(png: png) ? "Copied to clipboard" : "Copy failed" }
+        if let fileURL {
+            do {
+                try ScreenshotStore.overwrite(fileURL, with: png)
+            } catch {
+                status = "Could not save the edits: \(error.localizedDescription)"
+            }
+        }
+        window?.subtitle = status
+    }
+
     // MARK: Window
 
     func windowDidResize(_ notification: Notification) { zoomToFit(nil) }
     func windowDidBecomeKey(_ notification: Notification) { window?.settleLevel() }
-    func windowWillClose(_ notification: Notification) { onClose?() }
+    func windowDidResignKey(_ notification: Notification) { commitEdits() }
+    func windowWillClose(_ notification: Notification) {
+        commitEdits()
+        if NSColorPanel.sharedColorPanelExists { NSColorPanel.shared.orderOut(nil) }
+        onClose?()
+    }
 
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, Self.revealItem, Self.copyItem]
+        [.flexibleSpace, Self.penItem, Self.colorItem, .space, Self.revealItem, Self.copyItem]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -175,20 +262,44 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         let item = NSToolbarItem(itemIdentifier: id)
-        let isCopy = id == Self.copyItem
-        item.label = isCopy ? "Copy" : "Show in Finder"
-        item.toolTip = item.label
-        item.image = NSImage(systemSymbolName: isCopy ? "doc.on.doc" : "folder", accessibilityDescription: item.label)
-        item.isBordered = true
-        item.target = self
-        item.action = isCopy ? #selector(copy(_:)) : #selector(revealInFinder(_:))
+        func configure(_ label: String, symbol: String, action: Selector) {
+            item.label = label
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            item.isBordered = true
+            item.target = self
+            item.action = action
+        }
+        switch id {
+        case Self.penItem:
+            item.label = "Pen"
+            item.view = penButton
+        case Self.colorItem:
+            item.label = "Pen Color"
+            item.view = colorWell
+        case Self.copyItem:
+            configure("Copy", symbol: "doc.on.doc", action: #selector(copy(_:)))
+        case Self.revealItem:
+            configure("Show in Finder", symbol: "folder", action: #selector(revealInFinder(_:)))
+        default:
+            return nil
+        }
+        item.toolTip = id == Self.penItem ? "Pen (P)" : item.label
         return item
     }
 }
 
 extension PreviewWindowController: NSToolbarItemValidation, NSMenuItemValidation {
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool { item.itemIdentifier != Self.revealItem || fileURL != nil }
-    func validateMenuItem(_ item: NSMenuItem) -> Bool { item.action != #selector(revealInFinder(_:)) || fileURL != nil }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(revealInFinder(_:)): return fileURL != nil
+        case #selector(undoStroke(_:)): return canvas.canUndo
+        case #selector(redoStroke(_:)): return canvas.canRedo
+        case #selector(togglePen(_:)): item.state = canvas.isDrawing ? .on : .off
+        default: break
+        }
+        return true
+    }
 }
 
 private final class PreviewWindow: NSWindow {

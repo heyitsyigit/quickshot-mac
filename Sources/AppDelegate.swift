@@ -62,7 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let edit = submenu("Edit")
+        edit.addItem(withTitle: "Undo", action: #selector(PreviewWindowController.undoStroke(_:)), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: #selector(PreviewWindowController.redoStroke(_:)), keyEquivalent: "Z")
         edit.addItem(withTitle: "Copy", action: #selector(PreviewWindowController.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Pen", action: #selector(PreviewWindowController.togglePen(_:)), keyEquivalent: "p")
+            .keyEquivalentModifierMask = []
 
         let view = submenu("View")
         view.addItem(withTitle: "Zoom In", action: #selector(PreviewWindowController.zoomIn(_:)), keyEquivalent: "+")
@@ -90,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Keep the old preview out of the shot; it comes back if the capture is cancelled.
         let previewWasVisible = preview.window?.isVisible == true
+        preview.commitEdits()
         preview.window?.orderOut(nil)
         let thumbnailWasVisible = thumbnail?.isVisible == true
         thumbnail?.hideNow()

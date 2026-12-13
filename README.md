@@ -5,6 +5,7 @@ A small, open source screenshot app for the macOS menu bar. Press **⌘⇧2**, s
 
 - **Copied automatically.** Paste with ⌘V right away.
 - **Opens right away.** In a large, Preview-like window, or as a corner thumbnail that grows into one when clicked.
+- **Draw on it.** The pen is ready as soon as the window opens; press **P** to turn it off. The clipboard and the saved file are updated with your drawing.
 - **Saved where you want.** Pick the folder and PNG or JPG, or turn saving off.
 - **Small and native.** Swift and AppKit, no dependencies, no network access.
 
@@ -24,6 +25,8 @@ The first capture asks for the **Screen Recording** permission. Allow it, then q
 |---|---|
 | ⌘⇧2 | Take a screenshot (Space selects a window, Esc cancels) |
 | ⌘C | Copy again |
+| P | Pen on / off |
+| ⌘Z / ⌘⇧Z | Undo / redo a pen stroke |
 | ⌘+ / ⌘− / ⌘0 | Zoom in / zoom out / fit |
 | Esc or ⌘W | Close the window and return to the previous app |
 | ⌘, | Settings |
